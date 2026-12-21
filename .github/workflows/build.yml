@@ -15,7 +15,8 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
+      # The Android SDK (API 34, build-tools 34) is already installed on ubuntu-latest,
+      # so no separate Android setup step is needed.
 
       - uses: gradle/actions/setup-gradle@v4
         with:
