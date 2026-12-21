@@ -1,1 +1,7 @@
-
+<resources>
+    <color name="bd_green">#006A4E</color>
+    <color name="bd_green_dark">#004D3A</color>
+    <color name="bd_red">#F42A41</color>
+    <color name="cream">#F6F3E9</color>
+    <color name="ink">#12302A</color>
+</resources>

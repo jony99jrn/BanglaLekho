@@ -1,0 +1,10 @@
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/bd_green</item>
+        <item name="android:colorAccent">@color/bd_red</item>
+        <item name="android:statusBarColor">@color/bd_green_dark</item>
+        <item name="android:windowBackground">@color/cream</item>
+    </style>
+
+    <style name="PermissionTheme" parent="android:Theme.Translucent.NoTitleBar" />
+</resources>
