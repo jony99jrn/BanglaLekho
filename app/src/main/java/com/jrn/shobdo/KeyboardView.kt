@@ -446,7 +446,8 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
         val now = SystemClock.uptimeMillis()
         shift = when {
             shift == Shift.LOCK -> Shift.OFF
-            shift == Shift.ON && now - lastShiftTap < 400 -> Shift.LOCK   // double tap = caps lock
+            // two quick taps = caps lock, whatever the state was (auto-shift may already have it ON)
+            now - lastShiftTap < 600 -> Shift.LOCK
             shift == Shift.ON -> Shift.OFF
             else -> Shift.ON
         }
