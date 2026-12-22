@@ -18,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -27,7 +28,8 @@ private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
 /**
  * The whole keyboard UI, built in code (no XML) so every part is easy to find:
- *   strip (flag + title)  ->  keys or voice panel.
+ *   strip (flag + title + language + mic)  ->  suggestions / clipboard bar  ->  keys,
+ *   or the voice panel instead of the bar and keys.
  * It never touches the text field itself; it only tells the [Listener] what happened.
  */
 @SuppressLint("ClickableViewAccessibility", "ViewConstructor")
@@ -42,6 +44,9 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
         fun onVoiceClose()                // "back to keyboard"
         fun onVoiceLang(tag: String)      // user picked বাংলা / English for speech
         fun onLanguageChanged(bangla: Boolean)
+        fun onSuggestion(text: String)    // a word on the suggestions bar was tapped
+        fun onClipboard(actionId: Int)    // android.R.id.selectAll / cut / copy / paste
+        fun onPageChanged(page: Page)     // keys changed (e.g. phonetic -> English)
     }
 
     var kbTheme: KbTheme = Themes.byId(Prefs.themeId(context))
@@ -61,7 +66,11 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     private var lastShiftTap = 0L
     private val uiHandler = Handler(Looper.getMainLooper())
 
+    private var keysArea: LinearLayout? = null    // suggestions bar + keys
     private var keysBox: LinearLayout? = null
+    private var barBox: FrameLayout? = null
+    private var micBtn: ImageView? = null
+    private var suggestions: List<String> = emptyList()
     private var voiceBox: LinearLayout? = null
     private var langChip: TextView? = null
     private var statusTv: TextView? = null
@@ -88,8 +97,10 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     fun isEnglishLetters(): Boolean = page == Page.EN
 
     fun setPage(p: Page) {
-        if (p == Page.EN || p == Page.BN1 || p == Page.BN2) lastTextPage = p
+        if (p.isTextPage()) lastTextPage = p
+        val changed = p != page
         page = p
+        if (changed) listener.onPageChanged(p)
         scheduleRender()
     }
 
@@ -102,7 +113,14 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     fun setMicEnabled(enabled: Boolean) {
         if (micEnabled == enabled) return
         micEnabled = enabled
-        scheduleRender()
+        micBtn?.alpha = if (enabled) 1f else 0.4f
+    }
+
+    /** Words for the bar. An empty list shows Select all / Cut / Copy / Paste instead. */
+    fun setSuggestions(words: List<String>) {
+        if (words == suggestions) return
+        suggestions = words
+        renderBar()
     }
 
     /** Called when the keyboard is shown again, in case the theme was changed in the app. */
@@ -163,34 +181,49 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
         setBackgroundColor(kbTheme.bg)
 
         val landscape = isLandscape()
-        val rowH = if (landscape) 38 else 46
+        val rowH = if (landscape) 34 else 40
+        val stripH = if (landscape) 30 else 36
+        val barH = if (landscape) 32 else 38
 
-        addView(buildStrip(), LinearLayout.LayoutParams(MATCH, dp(32)))
+        addView(buildStrip(stripH), LinearLayout.LayoutParams(MATCH, dp(stripH)))
 
         val body = FrameLayout(context)
+
+        // suggestions / clipboard bar on top, key rows below
+        val area = LinearLayout(context)
+        area.orientation = VERTICAL
+        keysArea = area
+
+        val bar = FrameLayout(context)
+        bar.setPadding(dp(4), dp(2), dp(4), dp(2))
+        barBox = bar
+        area.addView(bar, LinearLayout.LayoutParams(MATCH, dp(barH)))
+
         val keys = LinearLayout(context)
         keys.orientation = VERTICAL
         keys.setPadding(dp(3), dp(2), dp(3), dp(4))
         keysBox = keys
-        body.addView(keys, FrameLayout.LayoutParams(MATCH, MATCH))
+        area.addView(keys, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        body.addView(area, FrameLayout.LayoutParams(MATCH, MATCH))
 
         val vb = buildVoicePanel(landscape)
         voiceBox = vb
         body.addView(vb, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        addView(body, LinearLayout.LayoutParams(MATCH, dp(rowH * 5 + 6)))
+        addView(body, LinearLayout.LayoutParams(MATCH, dp(barH + rowH * 5 + 6)))
 
+        renderBar()
         renderKeys()
         applyVoiceVisibility()
         refreshVoiceUi()
     }
 
-    private fun buildStrip(): View {
+    private fun buildStrip(heightDp: Int): View {
         val t = kbTheme
         val row = LinearLayout(context)
         row.orientation = HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(dp(10), 0, dp(10), 0)
+        row.setPadding(dp(10), 0, dp(6), 0)
 
         val flag = ImageView(context)
         flag.setImageResource(R.drawable.ic_flag)
@@ -198,7 +231,7 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
         row.addView(flag, LinearLayout.LayoutParams(dp(26), dp(16)))
 
         val title = TextView(context)
-        title.text = "শব্দ কিবোর্ড"
+        title.text = "Bangla Lekho"
         title.setTextColor(t.stripText)
         title.textSize = 13f
         title.typeface = Typeface.DEFAULT_BOLD
@@ -206,13 +239,33 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
         title.setOnClickListener { toggleTheme() }
         row.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
 
+        // language + Bangla layout; tap it (on a Bangla page) to switch Phonetic -> Bijoy -> alphabetical
         val chip = TextView(context)
         chip.textSize = 12f
         chip.setTextColor(t.stripText)
         chip.typeface = Typeface.DEFAULT_BOLD
+        chip.setPadding(dp(10), dp(3), dp(10), dp(3))
+        val chipBg = GradientDrawable()
+        chipBg.setColor(Color.argb(45, 255, 255, 255))
+        chipBg.cornerRadius = dp(12).toFloat()
+        chip.background = chipBg
+        chip.setOnClickListener { if (page.isBangla()) cycleBanglaLayout() }
         langChip = chip
         row.addView(chip, LinearLayout.LayoutParams(WRAP, WRAP))
         updateLangChip()
+
+        // the mic lives in the top-right corner
+        val size = heightDp - 6
+        val mic = ImageView(context)
+        mic.setImageResource(R.drawable.ic_mic)
+        mic.setColorFilter(t.accentText, PorterDuff.Mode.SRC_IN)
+        mic.scaleType = ImageView.ScaleType.CENTER_INSIDE
+        mic.setPadding(dp(6), dp(6), dp(6), dp(6))
+        mic.background = oval(t.accent)
+        mic.alpha = if (micEnabled) 1f else 0.4f
+        mic.setOnClickListener { if (voiceVisible) listener.onVoiceClose() else listener.onMicTapped() }
+        micBtn = mic
+        row.addView(mic, LinearLayout.LayoutParams(dp(size), dp(size)).apply { setMargins(dp(8), 0, 0, 0) })
         return row
     }
 
@@ -226,7 +279,9 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     private fun updateLangChip() {
         langChip?.text = when (page) {
             Page.EN -> "English"
-            Page.BN1, Page.BN2 -> "বাংলা"
+            Page.PH -> "বাংলা · ফোনেটিক"
+            Page.BJ -> "বাংলা · বিজয়"
+            Page.BN1, Page.BN2 -> "বাংলা · বর্ণমালা"
             else -> "১২৩ / 123"
         }
     }
@@ -241,7 +296,7 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     private fun renderKeys() {
         val box = keysBox ?: return
         box.removeAllViews()
-        for (row in Layouts.rows(page, lastTextPage)) {
+        for (row in Layouts.rows(page, lastTextPage, shift)) {
             val r = LinearLayout(context)
             r.orientation = HORIZONTAL
             for (k in row) r.addView(makeKey(k))
@@ -252,13 +307,12 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     // ------------------------------------------------------------------ one key
 
     private fun outFor(k: Key): String =
-        if (page == Page.EN && k.type == KT.CHAR && shift != Shift.OFF) k.out.uppercase() else k.out
+        if (page.isLatinLetters() && k.type == KT.CHAR && shift != Shift.OFF) k.out.uppercase() else k.out
 
     private fun iconFor(k: Key): Int = when (k.type) {
         KT.SHIFT -> R.drawable.ic_shift
         KT.DEL -> R.drawable.ic_backspace
         KT.ENTER -> R.drawable.ic_enter
-        KT.MIC -> R.drawable.ic_mic
         else -> 0
     }
 
@@ -272,10 +326,7 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
                 Shift.ON -> Triple(t.key, t.pressed, t.accent)
                 Shift.LOCK -> Triple(t.accent, darken(t.accent), t.accentText)
             }
-            KT.ENTER, KT.MIC -> {
-                if (k.type == KT.MIC && !micEnabled) Triple(t.special, t.pressed, t.specialText)
-                else Triple(t.accent, darken(t.accent), t.accentText)
-            }
+            KT.ENTER -> Triple(t.accent, darken(t.accent), t.accentText)
             else -> Triple(t.special, t.pressed, t.specialText)
         }
     }
@@ -322,12 +373,12 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
             iv.setImageResource(icon)
             iv.setColorFilter(fg, PorterDuff.Mode.SRC_IN)
             iv.scaleType = ImageView.ScaleType.CENTER_INSIDE
-            val p = dp(if (k.type == KT.MIC) 11 else 12)
+            val p = dp(12)
             iv.setPadding(p, p, p, p)
             inner = iv
         } else {
             val tv = TextView(context)
-            tv.text = if (page == Page.EN && k.type == KT.CHAR && shift != Shift.OFF) k.label.uppercase() else k.label
+            tv.text = if (page.isLatinLetters() && k.type == KT.CHAR && shift != Shift.OFF) k.label.uppercase() else k.label
             tv.gravity = Gravity.CENTER
             tv.includeFontPadding = false
             tv.setTextColor(fg)
@@ -344,7 +395,6 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
             }
             inner = tv
         }
-        if (k.type == KT.MIC && !micEnabled) inner.alpha = 0.5f
         inner.background = keyBackground(bgNormal, bgPressed)
 
         val lp = FrameLayout.LayoutParams(MATCH, MATCH)
@@ -375,7 +425,7 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
             KT.CHAR, KT.SPACE -> {
                 val out = outFor(k)
                 // one-shot shift turns itself off BEFORE we notify, so auto-capitalise can turn it on again
-                if (page == Page.EN && shift == Shift.ON) {
+                if (page.hasShift() && shift == Shift.ON) {
                     shift = Shift.OFF
                     scheduleRender()
                 }
@@ -384,7 +434,6 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
             KT.DEL -> listener.onBackspace()
             KT.ENTER -> listener.onEnter()
             KT.SHIFT -> toggleShift()
-            KT.MIC -> listener.onMicTapped()
             KT.LANG -> toggleLanguage()
             KT.PAGE -> k.page?.let { setPage(it) }
             KT.BACKTEXT -> setPage(lastTextPage)
@@ -393,7 +442,7 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     }
 
     private fun toggleShift() {
-        if (page != Page.EN) return
+        if (!page.hasShift()) return
         val now = SystemClock.uptimeMillis()
         shift = when {
             shift == Shift.LOCK -> Shift.OFF
@@ -406,13 +455,84 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     }
 
     private fun toggleLanguage() {
-        val toBangla = when (page) {
-            Page.EN -> true
-            Page.BN1, Page.BN2 -> false
+        shift = Shift.OFF     // caps lock from English must not leak into phonetic typing
+        val toBangla = when {
+            page == Page.EN -> true
+            page.isBangla() -> false
             else -> lastTextPage == Page.EN
         }
-        setPage(if (toBangla) Page.BN1 else Page.EN)
+        setPage(if (toBangla) Prefs.banglaPage(context) else Page.EN)
         listener.onLanguageChanged(toBangla)
+    }
+
+    /** Phonetic -> Bijoy -> alphabetical keys -> Phonetic ... and remember the choice. */
+    private fun cycleBanglaLayout() {
+        val next = when (page) {
+            Page.PH -> Page.BJ
+            Page.BJ -> Page.BN1
+            else -> Page.PH
+        }
+        Prefs.setBanglaLayout(context, when (next) { Page.BJ -> "bj"; Page.BN1 -> "bn"; else -> "ph" })
+        shift = Shift.OFF
+        setPage(next)
+    }
+
+    // ------------------------------------------------------------------ suggestions / clipboard bar
+
+    private fun renderBar() {
+        val bar = barBox ?: return
+        val t = kbTheme
+        bar.removeAllViews()
+
+        if (suggestions.isEmpty()) {
+            // nothing to suggest: show the clipboard tools (Ctrl+A / X / C / V on a phone)
+            val row = LinearLayout(context)
+            row.orientation = HORIZONTAL
+            fun tool(label: String, id: Int) {
+                val tv = TextView(context)
+                tv.text = label
+                tv.textSize = 13f
+                tv.typeface = Typeface.DEFAULT_BOLD
+                tv.gravity = Gravity.CENTER
+                tv.setTextColor(t.specialText)
+                tv.background = keyBackground(t.special, t.pressed)
+                tv.setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    listener.onClipboard(id)
+                }
+                val lp = LinearLayout.LayoutParams(0, MATCH, 1f)
+                lp.setMargins(dp(2), dp(1), dp(2), dp(1))
+                row.addView(tv, lp)
+            }
+            tool("Select all", android.R.id.selectAll)
+            tool("Cut", android.R.id.cut)
+            tool("Copy", android.R.id.copy)
+            tool("Paste", android.R.id.paste)
+            bar.addView(row, FrameLayout.LayoutParams(MATCH, MATCH))
+            return
+        }
+
+        val scroll = HorizontalScrollView(context)
+        scroll.isHorizontalScrollBarEnabled = false
+        val row = LinearLayout(context)
+        row.orientation = HORIZONTAL
+        suggestions.forEachIndexed { i, word ->
+            val tv = TextView(context)
+            tv.text = word
+            tv.textSize = 18f
+            tv.gravity = Gravity.CENTER
+            tv.minWidth = dp(64)
+            tv.setPadding(dp(14), 0, dp(14), 0)
+            tv.setTextColor(if (i == 0) t.keyText else t.specialText)
+            tv.typeface = if (i == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            tv.background = keyBackground(if (i == 0) t.key else t.special, t.pressed)
+            tv.setOnClickListener { listener.onSuggestion(word) }
+            val lp = LinearLayout.LayoutParams(WRAP, MATCH)
+            lp.setMargins(dp(2), dp(1), dp(2), dp(1))
+            row.addView(tv, lp)
+        }
+        scroll.addView(row, FrameLayout.LayoutParams(WRAP, MATCH))
+        bar.addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
     // ------------------------------------------------------------------ voice panel
@@ -560,7 +680,7 @@ class KeyboardView(context: Context, private val listener: Listener) : LinearLay
     }
 
     private fun applyVoiceVisibility() {
-        keysBox?.visibility = if (voiceVisible) INVISIBLE else VISIBLE
+        keysArea?.visibility = if (voiceVisible) INVISIBLE else VISIBLE
         voiceBox?.visibility = if (voiceVisible) VISIBLE else GONE
     }
 

@@ -1,12 +1,30 @@
 package com.jrn.shobdo
 
-/** The "pages" of the keyboard. */
-enum class Page { EN, BN1, BN2, SYM1, SYM2 }
+/**
+ * The "pages" of the keyboard.
+ *   EN        English QWERTY
+ *   PH        Bangla, phonetic (type "ami" -> আমি)
+ *   BJ        Bangla, Bijoy layout (with a shift layer)
+ *   BN1, BN2  Bangla, alphabetical keys (consonants / vowels)
+ *   SYM1/2    numbers and symbols
+ */
+enum class Page { EN, BN1, BN2, SYM1, SYM2, PH, BJ }
+
+fun Page.isBangla() = this == Page.PH || this == Page.BJ || this == Page.BN1 || this == Page.BN2
+
+/** Pages that are typed with the QWERTY letters (the engine needs the real English letters). */
+fun Page.isLatinLetters() = this == Page.EN || this == Page.PH
+
+/** Pages that have a working shift key. */
+fun Page.hasShift() = this == Page.EN || this == Page.PH || this == Page.BJ
+
+/** Pages the "back to letters" key can return to. */
+fun Page.isTextPage() = this == Page.EN || isBangla()
 
 enum class Shift { OFF, ON, LOCK }
 
 /** What a key does when pressed. */
-enum class KT { CHAR, SHIFT, DEL, ENTER, SPACE, MIC, LANG, PAGE, BACKTEXT, SPACER }
+enum class KT { CHAR, SHIFT, DEL, ENTER, SPACE, LANG, PAGE, BACKTEXT, SPACER }
 
 /**
  * One key.
@@ -44,7 +62,7 @@ object Layouts {
     private fun pageKey(label: String, p: Page) =
         Key(label, w = 1.5f, type = KT.PAGE, page = p, small = true)
 
-    fun rows(page: Page, lastText: Page): List<List<Key>> = when (page) {
+    fun rows(page: Page, lastText: Page, shift: Shift = Shift.OFF): List<List<Key>> = when (page) {
 
         Page.EN -> listOf(
             keys("1 2 3 4 5 6 7 8 9 0", small = true),
@@ -53,6 +71,17 @@ object Layouts {
             listOf(Key("", w = 1.5f, type = KT.SHIFT)) + keys("z x c v b n m") + listOf(del()),
             bottom(page, lastText),
         )
+
+        // Phonetic: the English letters; the engine turns them into Bangla. Digits are Bangla.
+        Page.PH -> listOf(
+            keys("১ ২ ৩ ৪ ৫ ৬ ৭ ৮ ৯ ০", small = true),
+            keys("q w e r t y u i o p"),
+            listOf(spacer(0.5f)) + keys("a s d f g h j k l") + listOf(spacer(0.5f)),
+            listOf(Key("", w = 1.5f, type = KT.SHIFT)) + keys("z x c v b n m") + listOf(del()),
+            bottom(page, lastText),
+        )
+
+        Page.BJ -> bijoy(shift != Shift.OFF, lastText)
 
         // Bangla page 1: consonants (ব্যঞ্জনবর্ণ)
         Page.BN1 -> listOf(
@@ -98,9 +127,43 @@ object Layouts {
         )
     }
 
+    /**
+     * Bijoy (UniJoy) letter positions, fitted to a phone: the same letters as the desktop
+     * Bijoy keys, with the Shift key giving the second letter on each key.
+     * Vowel signs are typed AFTER the consonant (ক then ি), the normal Unicode order.
+     * Independent vowels: type অ (shift F) then the sign, e.g. অ + া = আ.
+     */
+    private fun bijoy(up: Boolean, lastText: Page): List<List<Key>> {
+        fun row(normal: String, shifted: String): List<Key> {
+            val n = normal.trim().split(Regex("\\s+"))
+            val u = shifted.trim().split(Regex("\\s+"))
+            return (if (up) u else n).map { bk(it) }
+        }
+        val numbers =
+            if (up) listOf("!", "@", "#", "৳", "%", "ৎ", CHANDRABINDU, "ঃ", "(", ")").map { bk(it) }
+            else "১ ২ ৩ ৪ ৫ ৬ ৭ ৮ ৯ ০".split(" ").map { Key(it, small = true) }
+
+        // letter rows: q w e r t y u i o p / a s d f g h j k l / z x c v b n m
+        val r1 = row("ঙ য ড প ট চ জ হ গ ${DDA}", "ং $YYA ঢ ফ ঠ ছ ঝ ঞ ঘ ${DDHA}")
+        val r2 = listOf(spacer(0.5f)) +
+            row("\u09C3 \u09C1 \u09BF \u09BE ${HASANTA} ব ক ত দ", "র্ \u09C2 \u09C0 অ । ভ খ থ ধ") +
+            listOf(spacer(0.5f))
+        val r3 = listOf(Key("", w = 1.5f, type = KT.SHIFT)) +
+            row("\u09CD\u09B0 ও \u09C7 র ন স ম", "\u09CD\u09AF \u09CC \u09C8 ল ণ ষ শ") +
+            listOf(del())
+        return listOf(numbers, r1, r2, r3, bottom(Page.BJ, lastText))
+    }
+
+    /** A Bijoy key: combining marks get the dotted circle so they are visible on their own. */
+    private fun bk(c: String): Key {
+        val first = c.firstOrNull()?.code ?: 0
+        val combining = first in 0x09BE..0x09CD || first == 0x0981
+        return if (combining) Key(DOT + c, c, small = c.length > 1) else Key(c)
+    }
+
     private fun bottom(p: Page, lastText: Page): List<Key> {
         val sym = p == Page.SYM1 || p == Page.SYM2
-        val bn = p == Page.BN1 || p == Page.BN2
+        val bn = p.isBangla()
         val textIsBn = if (sym) lastText != Page.EN else bn
 
         val first = when {
@@ -109,16 +172,17 @@ object Layouts {
             else -> Key("?123", w = 1.4f, type = KT.PAGE, page = Page.SYM1, small = true)
         }
         val lang = Key(if (textIsBn) "EN" else "বা", w = 1.1f, type = KT.LANG, small = true)
-        val mic = Key("", w = 1.1f, type = KT.MIC)
         val comma = Key(",")
         val spaceLabel = when {
             sym -> ""
+            p == Page.PH -> "ফোনেটিক"
+            p == Page.BJ -> "বিজয়"
             bn -> "বাংলা"
             else -> "English"
         }
-        val space = Key(spaceLabel, " ", w = 3f, type = KT.SPACE)
+        val space = Key(spaceLabel, " ", w = 4.1f, type = KT.SPACE)
         val dot = if (bn) Key("।") else Key(".")
         val enter = Key("", "\n", w = 1.4f, type = KT.ENTER)
-        return listOf(first, lang, mic, comma, space, dot, enter)
+        return listOf(first, lang, comma, space, dot, enter)
     }
 }

@@ -77,8 +77,8 @@ class MainActivity : Activity() {
         val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
             ?.startsWith(packageName) == true
 
-        show(tvStep1, enabled, "✓ Enabled", "Not enabled yet — tick “Shobdo” in the list")
-        show(tvStep2, current, "✓ Shobdo is your current keyboard", "Not selected — tap the button and pick Shobdo")
+        show(tvStep1, enabled, "✓ Enabled", "Not enabled yet — tick “Bangla Lekho” in the list")
+        show(tvStep2, current, "✓ Bangla Lekho is your current keyboard", "Not selected — tap the button and pick Bangla Lekho")
         show(tvStep3, hasMic(), "✓ Microphone allowed", "Needed only for voice typing")
     }
 

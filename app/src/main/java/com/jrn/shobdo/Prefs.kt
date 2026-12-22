@@ -16,6 +16,16 @@ object Prefs {
     fun lastLang(c: Context): String = sp(c).getString("lang", "bn") ?: "bn"
     fun setLastLang(c: Context, lang: String) = sp(c).edit().putString("lang", lang).apply()
 
+    /** Which Bangla typing layout to open with: "ph" phonetic, "bj" Bijoy, "bn" alphabetical. */
+    fun banglaLayout(c: Context): String = sp(c).getString("bn_layout", "ph") ?: "ph"
+    fun setBanglaLayout(c: Context, v: String) = sp(c).edit().putString("bn_layout", v).apply()
+
+    fun banglaPage(c: Context): Page = when (banglaLayout(c)) {
+        "bj" -> Page.BJ
+        "bn" -> Page.BN1
+        else -> Page.PH
+    }
+
     /** Speech recognition language tag: "bn-BD" or "en-US". */
     fun voiceLang(c: Context): String = sp(c).getString("voice_lang", "bn-BD") ?: "bn-BD"
     fun setVoiceLang(c: Context, tag: String) = sp(c).edit().putString("voice_lang", tag).apply()
