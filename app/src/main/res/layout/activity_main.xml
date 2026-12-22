@@ -35,7 +35,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="শব্দ কিবোর্ড"
+                    android:text="Bangla Lekho"
                     android:textColor="#FFFFFF"
                     android:textSize="24sp"
                     android:textStyle="bold" />
@@ -43,7 +43,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Shobdo Keyboard · English + বাংলা + Bangla voice typing"
+                    android:text="বাংলা লেখো · English + Phonetic + Bijoy + Bangla voice typing"
                     android:textColor="#CFE8DC"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -96,7 +96,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="ধাপ ২ · Step 2 — Switch to Shobdo"
+                android:text="ধাপ ২ · Step 2 — Switch to Bangla Lekho"
                 android:textColor="@color/ink"
                 android:textSize="16sp"
                 android:textStyle="bold" />
